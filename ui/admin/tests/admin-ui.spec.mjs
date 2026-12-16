@@ -236,7 +236,10 @@ test('shows only permitted controls for reader and operator sessions', async ({ 
   try {
     reader.api.state.loginRoles = ['READER'];
     await signIn(page, reader.baseUrl);
+    await page.locator('[data-locale="zh-CN"]').click();
     await expect(page.locator('#session-role')).toContainText('只读');
+    await page.locator('[data-locale="en-US"]').click();
+    await expect(page.locator('#session-role')).toContainText('Reader: view only');
     await expect(page.locator('[data-view="tenants"]')).toBeHidden();
     await page.locator('[data-view="jobs"]').click();
     await expect(page.locator('[data-job-id="sample-job"][data-job-operation="view"]')).toBeVisible();
@@ -250,6 +253,7 @@ test('shows only permitted controls for reader and operator sessions', async ({ 
   try {
     operator.api.state.loginRoles = ['OPERATOR'];
     await signIn(page, operator.baseUrl);
+    await page.locator('[data-locale="zh-CN"]').click();
     await expect(page.locator('#session-role')).toContainText('操作员');
     await page.locator('[data-view="jobs"]').click();
     await expect(page.locator('[data-job-id="sample-job"][data-job-operation="trigger"]')).toBeVisible();
