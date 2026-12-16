@@ -93,12 +93,15 @@ final class AdminAuthController {
                 return;
             }
             String token = options.jwtService().issueUser(user.username(), user.roles(), user.version());
+            String roles = user.roles().stream().map(role -> "\"" + role.name() + "\"")
+                    .collect(java.util.stream.Collectors.joining(","));
             exchange.setAttribute("firefly.admin.role", "LOGIN");
             exchange.setAttribute("firefly.admin.actor", user.username());
             respond(exchange, 200, "{\"accessToken\":\"" + responses.escape(token)
                     + "\",\"tokenType\":\"Bearer\",\"expiresIn\":"
                     + options.jwtService().expiresInSeconds()
-                    + ",\"passwordChangeRequired\":" + user.passwordChangeRequired() + "}");
+                    + ",\"passwordChangeRequired\":" + user.passwordChangeRequired()
+                    + ",\"roles\":[" + roles + "]}");
         } finally {
             java.util.Arrays.fill(password, '\0');
         }

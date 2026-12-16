@@ -100,6 +100,8 @@ class AdminHttpUserAuthenticationTest {
         HttpResponse<String> response = request(port, "/api/auth/login", "POST", "",
                 "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}");
         assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("\"roles\":[\""
+                + ("operator".equals(username) ? "OPERATOR" : "ADMIN") + "\"]"));
         return AdminHttpJson.object(response.body()).get("accessToken");
     }
 

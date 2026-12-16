@@ -231,6 +231,41 @@ test('keeps inbox independent of execution filters and reports unavailable sourc
   }
 });
 
+test('shows only permitted controls for reader and operator sessions', async ({ page }) => {
+  const reader = await startAdminUiFixture();
+  try {
+    reader.api.state.loginRoles = ['READER'];
+    await signIn(page, reader.baseUrl);
+    await page.locator('[data-locale="zh-CN"]').click();
+    await expect(page.locator('#session-role')).toContainText('只读');
+    await page.locator('[data-locale="en-US"]').click();
+    await expect(page.locator('#session-role')).toContainText('Reader: view only');
+    await expect(page.locator('[data-view="tenants"]')).toBeHidden();
+    await page.locator('[data-view="jobs"]').click();
+    await expect(page.locator('[data-job-id="sample-job"][data-job-operation="view"]')).toBeVisible();
+    await expect(page.locator('[data-job-id="sample-job"][data-job-operation="trigger"]')).toBeHidden();
+    await expect(page.locator('#page-actions .primary')).toBeHidden();
+  } finally {
+    await reader.close();
+  }
+
+  const operator = await startAdminUiFixture();
+  try {
+    operator.api.state.loginRoles = ['OPERATOR'];
+    await signIn(page, operator.baseUrl);
+    await page.locator('[data-locale="zh-CN"]').click();
+    await expect(page.locator('#session-role')).toContainText('操作员');
+    await page.locator('[data-view="jobs"]').click();
+    await expect(page.locator('[data-job-id="sample-job"][data-job-operation="trigger"]')).toBeVisible();
+    await expect(page.locator('[data-job-id="sample-job"][data-job-operation="delete"]')).toBeHidden();
+    await expect(page.locator('#page-actions .primary')).toBeHidden();
+    await page.locator('[data-view="backfills"]').click();
+    await expect(page.locator('#page-actions .primary')).toBeVisible();
+  } finally {
+    await operator.close();
+  }
+});
+
 test('reports a missing handler even when a job already exists', async ({ page }) => {
   const app = await startAdminUiFixture();
   try {
@@ -398,7 +433,7 @@ async function routeMockRequest(state, method, url, body, response) {
   if (method === 'POST' && url.pathname === '/api/auth/login') {
     const valid = body.username === 'admin' && body.password === 'admin';
     json(response, valid ? 200 : 401, valid
-      ? { accessToken: 'e2e-admin-token', expiresIn: 600, passwordChangeRequired: false }
+      ? { accessToken: 'e2e-admin-token', expiresIn: 600, passwordChangeRequired: false, roles: state.loginRoles ?? ['ADMIN'] }
       : { error: 'invalid_credentials' });
     return;
   }

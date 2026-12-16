@@ -158,6 +158,7 @@ async function restoreSession() {
 
 async function activateConsole() {
   document.body.classList.remove('auth-pending', 'auth-required');
+  document.body.dataset.accessLevel = accessLevel();
   document.getElementById('modal-root').innerHTML = '';
   document.querySelectorAll('[data-logout]').forEach(button => {
     button.hidden = state.session?.authenticationEnabled === false;
@@ -322,6 +323,11 @@ function updateSessionSummary() {
     return;
   }
   document.getElementById('session-subject').textContent = state.session.subject;
+  document.getElementById('session-role').textContent = {
+    ADMIN: '管理员：可管理账号、租户和配置',
+    OPERATOR: '操作员：可执行和编辑；创建及治理需管理员',
+    READER: '只读：可查看，不能修改'
+  }[accessLevel()];
   document.getElementById('session-expiry').textContent = `会话剩余 ${formatRemaining(remaining)}`;
 }
 
@@ -334,8 +340,10 @@ function formatRemaining(milliseconds) {
 
 async function setView(view, updateUrl = true) {
   if (!views[view]) return;
+  if (accessLevel() !== 'ADMIN' && ['tenants', 'settings'].includes(view)) view = 'overview';
   if (view !== 'executions') state.deepExecutionId = '';
   state.currentView = view;
+  document.body.dataset.currentView = view;
   if (updateUrl) syncViewUrl();
   document.querySelectorAll('.nav').forEach(button => {
     button.classList.toggle('active', button.dataset.view === view);
@@ -348,6 +356,13 @@ async function setView(view, updateUrl = true) {
   renderView(view);
   await refreshView(false, false);
   window.FireflyI18n.localize(document.body);
+}
+
+function accessLevel() {
+  const roles = state.session?.roles ?? [];
+  if (roles.includes('ADMIN')) return 'ADMIN';
+  if (roles.includes('OPERATOR')) return 'OPERATOR';
+  return 'READER';
 }
 
 function syncViewUrl() {
