@@ -1346,6 +1346,33 @@ td.code {
 .plugin-glyph { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid #99f6e4; border-radius: 6px; background: #f0fdfa; color: var(--primary); }
 .implementation-name { display: block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, "SFMono-Regular", monospace; font-size: 12px; }
 
+body[data-access-level="READER"] #page-actions .primary,
+body[data-access-level="READER"] [data-job-operation="trigger"],
+body[data-access-level="READER"] [data-job-operation="toggle"],
+body[data-access-level="READER"] [data-job-operation="edit"],
+body[data-access-level="READER"] [data-job-operation="delete"],
+body[data-access-level="READER"] [data-edit-calendar],
+body[data-access-level="READER"] [data-outbox-requeue],
+body[data-access-level="READER"] [data-trigger-failure],
+body[data-access-level="READER"] [data-backfill-action],
+body[data-access-level="READER"] [data-replay-execution],
+body[data-access-level="READER"] [data-cancel-execution],
+body[data-access-level="READER"] [data-capacity-export],
+body[data-access-level="READER"] [data-isolate-executor],
+body[data-access-level="READER"] [data-delete-executor],
+body[data-access-level="READER"] [data-node-operation],
+body[data-access-level="OPERATOR"] [data-job-operation="delete"],
+body[data-access-level="OPERATOR"] [data-isolate-executor],
+body[data-access-level="OPERATOR"] [data-delete-executor],
+body[data-access-level="OPERATOR"] [data-node-operation],
+body[data-access-level="OPERATOR"][data-current-view="jobs"] #page-actions .primary,
+body[data-access-level="OPERATOR"][data-current-view="calendars"] #page-actions .primary,
+body[data-access-level="OPERATOR"][data-current-view="executors"] #page-actions .primary,
+body:not([data-access-level="ADMIN"]) .nav[data-view="tenants"],
+body:not([data-access-level="ADMIN"]) .nav[data-view="settings"] { display: none; }
+
+#session-role { display: block; line-height: 1.35; }
+
 @media (max-width: 720px) {
   .language-control { top: 12px; right: 12px; }
   .plugin-summary { grid-template-columns: 1fr; }

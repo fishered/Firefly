@@ -107,6 +107,7 @@ async function login(req, res) {
       id: randomBytes(32).toString('base64url'),
       csrfToken: randomBytes(24).toString('base64url'),
       subject: username,
+      roles: token.roles,
       accessToken: token.value,
       passwordChangeRequired: token.passwordChangeRequired,
       createdAt: now,
@@ -172,6 +173,7 @@ function createLocalSession() {
     id: randomBytes(32).toString('base64url'),
     csrfToken: randomBytes(24).toString('base64url'),
     subject: 'local-admin',
+    roles: ['ADMIN'],
     accessToken: '',
     createdAt: now,
     lastAccessAt: now,
@@ -214,6 +216,7 @@ async function requestAdminAccessToken(username, password) {
     }
     return {
       value: body.accessToken,
+      roles: Array.isArray(body.roles) ? body.roles.filter(role => ['READER', 'OPERATOR', 'ADMIN'].includes(role)) : ['READER'],
       passwordChangeRequired: body.passwordChangeRequired === true,
       expiresInSeconds: Math.max(1, Number(body.expiresIn ?? 60))
     };
@@ -364,6 +367,7 @@ function sessionView(session) {
     authenticated: true,
     authenticationEnabled: Boolean(session.accessToken),
     subject: session.subject,
+    roles: session.roles ?? ['READER'],
     csrfToken: session.csrfToken,
     passwordChangeRequired: session.passwordChangeRequired === true,
     createdAt: new Date(session.createdAt).toISOString(),
