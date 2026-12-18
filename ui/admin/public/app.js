@@ -458,8 +458,8 @@ async function loadInboxData() {
     ['租户', '/api/tenants', 'tenants']
   ];
   const results = await Promise.allSettled(sources.map(([, path]) => api(path)));
-  const snapshot = { failedSources: [], limitedSources: [] };
-  sources.forEach(([label, , key], index) => {
+  const snapshot = { failedSources: [], limitedSources: [], pages: {} };
+  sources.forEach(([label, path, key], index) => {
     const result = results[index];
     if (result.status === 'rejected') {
       snapshot[key] = [];
@@ -471,9 +471,42 @@ async function loadInboxData() {
       ? normalizeList(data, key).map(normalizeNode)
       : normalizeList(data, key);
     if (key === 'instances' && !snapshot.instances.length) snapshot.instances = normalizeList(data, 'executors');
-    if (data?.hasMore) snapshot.limitedSources.push(label);
+    if (data?.hasMore) {
+      snapshot.limitedSources.push(label);
+      snapshot.pages[key] = { label, path, nextCursor: data.nextCursor ?? null };
+    }
   });
   state.inboxSnapshot = snapshot;
+}
+
+async function loadMoreInboxSource(key) {
+  const snapshot = state.inboxSnapshot;
+  const page = snapshot?.pages[key];
+  if (!page || page.loading) return;
+  if (!page.nextCursor) {
+    if (!snapshot.failedSources.includes(page.label)) snapshot.failedSources.push(page.label);
+    if (state.currentView === 'inbox') renderView('inbox');
+    return;
+  }
+  page.loading = true;
+  try {
+    const url = new URL(page.path, window.location.origin);
+    url.searchParams.set('cursor', page.nextCursor);
+    const data = await api(`${url.pathname}${url.search}`);
+    snapshot[key].push(...normalizeList(data, key));
+    page.nextCursor = data.nextCursor ?? null;
+    if (!data.hasMore) {
+      delete snapshot.pages[key];
+      snapshot.limitedSources = snapshot.limitedSources.filter(label => label !== page.label);
+    }
+    snapshot.failedSources = snapshot.failedSources.filter(label => label !== page.label);
+  } catch {
+    if (!snapshot.failedSources.includes(page.label)) snapshot.failedSources.push(page.label);
+    toast(`${page.label}下一页读取失败，请重试`);
+  } finally {
+    page.loading = false;
+    if (state.currentView === 'inbox') renderView('inbox');
+  }
 }
 
 async function loadUiConfig() {
@@ -1329,11 +1362,13 @@ function inboxPage() {
   const snapshot = state.inboxSnapshot ?? { failedSources: [], limitedSources: [] };
   const coverage = [
     snapshot.failedSources.length ? `读取失败：${snapshot.failedSources.join('、')}。这些来源的状态未知，请刷新重试。` : '',
-    snapshot.limitedSources.length ? `仍有下一页：${snapshot.limitedSources.join('、')}。当前列表仅包含最近一页。` : ''
+    snapshot.limitedSources.length ? `仍有下一页：${snapshot.limitedSources.join('、')}。可继续加载以检查更早记录。` : '',
+    (snapshot.failedTriggers?.length ?? 0) >= 100 ? '失败事件接口最多返回 100 条；更早记录需要通过运营审计核查。' : ''
   ].filter(Boolean);
-  return `<section class="journey-hero"><span class="eyebrow">运行 · 诊断 · 调整</span><h2>待处理中心</h2><p>最近一页已读取的数据中有 ${items.length} 项需要关注。每项提供原因、影响、建议和关联对象。</p></section>
+  return `<section class="journey-hero"><span class="eyebrow">运行 · 诊断 · 调整</span><h2>待处理中心</h2><p>已读取的数据中有 ${items.length} 项需要关注。每项提供原因、影响、建议和关联对象。</p></section>
     ${coverage.length ? `<section class="table-card" data-inbox-coverage role="status">${coverage.map(message => `<p>${escapeHtml(message)}</p>`).join('')}</section>` : ''}
-    <section class="readiness-list">${items.length ? items.map(item => `<article class="readiness-card incident-card"><span class="incident-mark">!</span><div><h3>${escapeHtml(item.kind)}</h3><p><b>原因</b> ${escapeHtml(item.reason)}</p><p><b>影响</b> ${escapeHtml(item.impact)}</p><p><b>建议</b> ${escapeHtml(item.advice)}</p><small>关联对象：${escapeHtml(item.object ?? '-')}</small></div><button class="btn" type="button" data-inbox-view="${escapeHtml(item.view)}" data-inbox-id="${escapeHtml(item.id)}">处理</button></article>`).join('') : `<section class="table-card empty-state">${snapshot.failedSources.length ? '已读取来源中没有待处理项；部分来源状态未知' : '最近一页没有待处理项'}</section>`}</section>`;
+    ${Object.entries(snapshot.pages ?? {}).map(([key, page]) => `<button class="btn" type="button" data-inbox-more="${escapeHtml(key)}" ${page.loading ? 'disabled' : ''}>加载更多${escapeHtml(page.label)}（已读取 ${snapshot[key]?.length ?? 0} 条）</button>`).join(' ')}
+    <section class="readiness-list">${items.length ? items.map(item => `<article class="readiness-card incident-card"><span class="incident-mark">!</span><div><h3>${escapeHtml(item.kind)}</h3><p><b>原因</b> ${escapeHtml(item.reason)}</p><p><b>影响</b> ${escapeHtml(item.impact)}</p><p><b>建议</b> ${escapeHtml(item.advice)}</p><small>关联对象：${escapeHtml(item.object ?? '-')}</small></div><button class="btn" type="button" data-inbox-view="${escapeHtml(item.view)}" data-inbox-id="${escapeHtml(item.id)}">处理</button></article>`).join('') : `<section class="table-card empty-state">${snapshot.failedSources.length ? '已读取来源中没有待处理项；部分来源状态未知' : '已读取范围内没有待处理项'}</section>`}</section>`;
 }
 
 async function renderGlobalSearch(query) {
@@ -3336,6 +3371,7 @@ function bindViewActions(view) {
     });
   }
   if (view === 'inbox') {
+    document.querySelectorAll('[data-inbox-more]').forEach(button => button.addEventListener('click', () => loadMoreInboxSource(button.dataset.inboxMore)));
     document.querySelectorAll('[data-inbox-view]').forEach(button => button.addEventListener('click', async () => {
       await setView(button.dataset.inboxView);
       if (button.dataset.inboxId && button.dataset.inboxView === 'executions') await openExecutionDetail(button.dataset.inboxId);

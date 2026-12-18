@@ -300,6 +300,10 @@
     '最后错误': 'Last error',
     '最大重试次数': 'Maximum attempts',
     '派发死信': 'Dead dispatches',
+    '补数': 'Backfills',
+    '失败事件接口最多返回 100 条；更早记录需要通过运营审计核查。': 'The failed-event API returns at most 100 items; check the audit view for older records.',
+    '已读取范围内没有待处理项': 'No action items in the loaded range',
+    '已读取来源中没有待处理项；部分来源状态未知': 'No action items in loaded sources; some sources remain unknown',
     '当前没有派发死信': 'No dead dispatches',
     '重新入队': 'Requeue',
     '暂无执行记录': 'No execution records',
@@ -425,6 +429,11 @@
     }
     if (locale !== 'en-US') return source;
     const patterns = [
+      [/^加载更多(.+)（已读取 (\d+) 条）$/, (_, kind, count) => `Load more ${exact(kind)} (${count} loaded)`],
+      [/^读取失败：(.+)。这些来源的状态未知，请刷新重试。$/, (_, names) => `Unavailable sources: ${names.split('、').map(exact).join(', ')}. Their status is unknown; refresh to retry.`],
+      [/^仍有下一页：(.+)。可继续加载以检查更早记录。$/, (_, names) => `More pages: ${names.split('、').map(exact).join(', ')}. Load more to inspect older records.`],
+      [/^已读取的数据中有 (\d+) 项需要关注。每项提供原因、影响、建议和关联对象。$/, 'There are $1 action items in the loaded data. Each includes a reason, impact, advice, and related object.'],
+      [/^(.+)下一页读取失败，请重试$/, (_, name) => `Could not load the next ${exact(name)} page; retry.`],
       [/^会话剩余 (.+)$/, 'Session remaining $1'],
       [/^共 (\d+) 条$/, '$1 items'],
       [/^(\d+) 个离线记录$/, '$1 offline records'],

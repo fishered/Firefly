@@ -215,17 +215,31 @@ test('keeps inbox independent of execution filters and reports unavailable sourc
   const app = await startAdminUiFixture();
   try {
     await signIn(page, app.baseUrl);
+    await page.locator('[data-locale="zh-CN"]').click();
     await page.locator('[data-view="executions"]').click();
     await page.locator('#execution-filter-job').fill('page-job');
     await page.locator('[data-execution-filter="apply"]').click();
     await page.locator('[data-view="inbox"]').click();
     await expect(page.locator('[data-inbox-id="exec-failed-sample-job"]')).toBeVisible();
+    await expect(page.locator('[data-inbox-more="deadDispatches"]')).toBeVisible();
+    await page.locator('[data-inbox-more="deadDispatches"]').click();
+    await expect(page.locator('.incident-card', { hasText: 'dead-page-1' })).toBeVisible();
+    await expect(page.locator('[data-inbox-more="deadDispatches"]')).toHaveCount(0);
+
+    await page.locator('#refresh-page').click();
+    await page.route('**/api/outbox/dead?limit=100&cursor=dead-2', route => route.fulfill({ status: 503, body: 'unavailable' }));
+    await page.locator('[data-inbox-more="deadDispatches"]').click();
+    await expect(page.locator('[data-inbox-coverage]')).toContainText('派发死信');
+    await expect(page.locator('.incident-card', { hasText: 'dead-page-2' })).toBeVisible();
 
     await page.route('**/api/executions?limit=100', route => route.fulfill({ status: 503, body: 'unavailable' }));
     await page.locator('#refresh-page').click();
     await expect(page.locator('[data-inbox-coverage]')).toContainText('执行记录');
     await expect(page.locator('[data-inbox-coverage]')).toContainText('状态未知');
     await expect(page.getByText('当前没有待处理项')).toHaveCount(0);
+    await page.locator('[data-locale="en-US"]').click();
+    await expect(page.locator('[data-inbox-coverage]')).toContainText('Unavailable sources');
+    await expect(page.locator('[data-inbox-more="deadDispatches"]')).toContainText('Load more Dead dispatches');
   } finally {
     await app.close();
   }
