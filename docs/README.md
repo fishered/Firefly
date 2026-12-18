@@ -15,6 +15,7 @@
 | [v1.2.1-roadmap.md](v1.2.1-roadmap.md) | 1.2.1 配额预演、容量基线、推荐配置和验收门禁 |
 | [v1.2.2-usability.md](v1.2.2-usability.md) | 1.2.2 接入、创建、运行、诊断、调整的交互设计与架构边界 |
 | [v1.2.3-release.md](v1.2.3-release.md) | 1.2.3 待处理中心与角色界面修复、兼容性和验证边界 |
+| [v1.2.4-release.md](v1.2.4-release.md) | 1.2.4 待处理中心逐页追查、兼容性和验证边界 |
 | [inbox-pagination.md](inbox-pagination.md) | 待处理中心独立游标、逐页读取和部分数据边界 |
 
 ## 核心能力
