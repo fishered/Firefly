@@ -13,6 +13,8 @@ import com.firefly.plugin.FireflyPluginContext;
 import com.firefly.store.InMemoryJobHistoryRepository;
 import com.firefly.store.InMemoryJobRepository;
 import com.firefly.store.JobHistoryRecord;
+import com.firefly.trigger.EventTrigger;
+import com.firefly.trigger.InMemoryTriggerInbox;
 import org.junit.jupiter.api.Test;
 
 import java.net.ServerSocket;
@@ -32,6 +34,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class AdminHttpCursorPaginationTest {
+    @Test
+    void pagesFailedEventsThroughOpaqueHttpCursor() throws Exception {
+        int port = freePort();
+        Instant now = Instant.parse("2026-10-15T08:00:00Z");
+        InMemoryTriggerInbox inbox = new InMemoryTriggerInbox();
+        for (String key : List.of("key-a", "key-b", "key-c")) {
+            inbox.receive("job", new EventTrigger(
+                    "event-" + key, "order.created", key, "{}", now,
+                    EventTrigger.TriggerStatus.RECEIVED, null
+            ));
+            inbox.markFailed(key, now.plusSeconds(1), "gateway unavailable");
+        }
+        AdminHttpPlugin plugin = new AdminHttpPlugin(new AdminHttpOptions(
+                "127.0.0.1", port, Duration.ofSeconds(30)
+        ));
+        plugin.start(FireflyPluginContext.builder().triggerInbox(inbox).build());
+        try {
+            assertEquals(List.of("key-c", "key-b", "key-a"),
+                    collectIds(port, "/api/triggers/failed?limit=1", "failedTriggers", "idempotencyKey"));
+        } finally {
+            plugin.close();
+        }
+    }
+
     @Test
     void pagesExecutionsWithStableTieBreakerAndFilters() throws Exception {
         int port = freePort();

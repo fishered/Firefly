@@ -1,5 +1,8 @@
 package com.firefly.trigger;
 
+import com.firefly.query.CursorPage;
+import com.firefly.query.PageCursor;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +26,19 @@ public interface TriggerInbox {
 
     default List<FailedEventTrigger> listFailed(int limit) {
         return List.of();
+    }
+
+    /** Descending received time and idempotency key; JDBC implementations should push the cursor into SQL. */
+    default CursorPage<FailedEventTrigger> queryFailed(PageCursor after, int limit) {
+        if (limit < 1 || limit > 500) throw new IllegalArgumentException("limit must be between 1 and 500");
+        List<FailedEventTrigger> fetched = listFailed(Integer.MAX_VALUE).stream()
+                .filter(item -> after == null
+                        || item.event().receivedAt().isBefore(after.timestamp())
+                        || (item.event().receivedAt().equals(after.timestamp())
+                        && item.event().idempotencyKey().compareTo(after.id()) < 0))
+                .limit(limit + 1L).toList();
+        return CursorPage.of(fetched, limit, item ->
+                new PageCursor(item.event().receivedAt(), item.event().idempotencyKey()));
     }
 
     /** Atomically moves a failed event back to RECEIVED for one replay worker. */

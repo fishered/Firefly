@@ -1,5 +1,7 @@
 package com.firefly.store.jdbc;
 
+import com.firefly.query.CursorPage;
+import com.firefly.query.PageCursor;
 import com.firefly.trigger.EventTrigger;
 import com.firefly.trigger.FailedEventTrigger;
 import com.firefly.trigger.TriggerInbox;
@@ -143,6 +145,35 @@ public final class JdbcTriggerInbox implements TriggerInbox {
             }
         } catch (SQLException failure) {
             throw new JdbcException("failed to list failed triggers", failure);
+        }
+    }
+
+    @Override
+    public CursorPage<FailedEventTrigger> queryFailed(PageCursor after, int limit) {
+        if (limit < 1 || limit > 500) throw new IllegalArgumentException("limit must be between 1 and 500");
+        String sql = """
+                select event_id, job_id, event_type, idempotency_key, payload, status,
+                       received_at, processed_at, failure_reason
+                from firefly_trigger_inbox
+                where status='FAILED'
+                """ + (after == null ? "" : " and (received_at < ? or (received_at = ? and idempotency_key < ?))")
+                + " order by received_at desc, idempotency_key desc";
+        try (var connection = dataSource.getConnection();
+             var statement = connection.prepareStatement(sql)) {
+            if (after != null) {
+                statement.setTimestamp(1, Timestamp.from(after.timestamp()));
+                statement.setTimestamp(2, Timestamp.from(after.timestamp()));
+                statement.setString(3, after.id());
+            }
+            statement.setMaxRows(limit + 1);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                List<FailedEventTrigger> events = new ArrayList<>();
+                while (resultSet.next()) events.add(mapFailed(resultSet));
+                return CursorPage.of(events, limit, item ->
+                        new PageCursor(item.event().receivedAt(), item.event().idempotencyKey()));
+            }
+        } catch (SQLException failure) {
+            throw new JdbcException("failed to page failed triggers", failure);
         }
     }
 

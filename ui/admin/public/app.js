@@ -1363,7 +1363,6 @@ function inboxPage() {
   const coverage = [
     snapshot.failedSources.length ? `读取失败：${snapshot.failedSources.join('、')}。这些来源的状态未知，请刷新重试。` : '',
     snapshot.limitedSources.length ? `仍有下一页：${snapshot.limitedSources.join('、')}。可继续加载以检查更早记录。` : '',
-    (snapshot.failedTriggers?.length ?? 0) >= 100 ? '失败事件接口最多返回 100 条；更早记录需要通过运营审计核查。' : ''
   ].filter(Boolean);
   return `<section class="journey-hero"><span class="eyebrow">运行 · 诊断 · 调整</span><h2>待处理中心</h2><p>已读取的数据中有 ${items.length} 项需要关注。每项提供原因、影响、建议和关联对象。</p></section>
     ${coverage.length ? `<section class="table-card" data-inbox-coverage role="status">${coverage.map(message => `<p>${escapeHtml(message)}</p>`).join('')}</section>` : ''}

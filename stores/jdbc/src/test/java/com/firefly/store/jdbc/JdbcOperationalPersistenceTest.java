@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Set;
@@ -148,6 +149,36 @@ class JdbcOperationalPersistenceTest {
         assertTrue(first.markProcessed("key-1", now.plusSeconds(3)));
         assertEquals(EventTrigger.TriggerStatus.PROCESSED,
                 afterRestart.findByIdempotencyKey("key-1").orElseThrow().status());
+    }
+
+    @Test
+    void keysetPagesFailedTriggersWithoutTimestampTieGaps() {
+        JdbcDataSource dataSource = new JdbcDataSource();
+        dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        dataSource.setUser("sa");
+        dataSource.setPassword("");
+        JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of("h2"));
+        JdbcTriggerInbox inbox = new JdbcTriggerInbox(dataSource);
+        Instant receivedAt = Instant.parse("2026-10-15T00:00:00Z");
+        for (String key : List.of("key-a", "key-b", "key-c")) {
+            assertTrue(inbox.receive("job-1", new EventTrigger(
+                    "event-" + key, "order.created", key, "{}", receivedAt,
+                    EventTrigger.TriggerStatus.RECEIVED, null
+            )));
+            assertTrue(inbox.markFailed(key, receivedAt.plusSeconds(1), "gateway unavailable"));
+        }
+
+        var first = inbox.queryFailed(null, 1);
+        var second = inbox.queryFailed(first.nextCursor(), 1);
+        var third = inbox.queryFailed(second.nextCursor(), 1);
+
+        assertEquals("key-c", first.items().getFirst().event().idempotencyKey());
+        assertEquals("key-b", second.items().getFirst().event().idempotencyKey());
+        assertEquals("key-a", third.items().getFirst().event().idempotencyKey());
+        assertTrue(first.hasMore());
+        assertTrue(second.hasMore());
+        assertEquals(null, third.nextCursor());
+        assertEquals(false, third.hasMore());
     }
 
     @Test

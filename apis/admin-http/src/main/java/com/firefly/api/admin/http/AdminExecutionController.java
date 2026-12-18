@@ -144,7 +144,9 @@ final class AdminExecutionController {
         String rawPath = exchange.getRequestURI().getRawPath();
         String method = exchange.getRequestMethod();
         if ("/api/triggers/failed".equals(path) && "GET".equalsIgnoreCase(method)) {
-            respond(exchange, 200, failedTriggersJson(triggerInbox.listFailed(queryLimit(exchange, 100))));
+            var page = triggerInbox.queryFailed(AdminPageSupport.cursor(requests, exchange),
+                    AdminPageSupport.limit(requests, exchange, 100));
+            respond(exchange, 200, AdminPageSupport.json(failedTriggersJson(page.items()), page));
             return;
         }
         String failedPrefix = "/api/triggers/failed/";
