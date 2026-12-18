@@ -214,6 +214,7 @@ test('guides setup, links incidents to diagnosis, and restores execution filters
 test('keeps inbox independent of execution filters and reports unavailable sources', async ({ page }) => {
   const app = await startAdminUiFixture();
   try {
+    app.api.state.failedTriggerPages = true;
     await signIn(page, app.baseUrl);
     await page.locator('[data-locale="zh-CN"]').click();
     await page.locator('[data-view="executions"]').click();
@@ -221,6 +222,10 @@ test('keeps inbox independent of execution filters and reports unavailable sourc
     await page.locator('[data-execution-filter="apply"]').click();
     await page.locator('[data-view="inbox"]').click();
     await expect(page.locator('[data-inbox-id="exec-failed-sample-job"]')).toBeVisible();
+    await expect(page.locator('[data-inbox-more="failedTriggers"]')).toBeVisible();
+    await page.locator('[data-inbox-more="failedTriggers"]').click();
+    await expect(page.locator('.incident-card', { hasText: 'failed-event-2' })).toBeVisible();
+    await expect(page.locator('[data-inbox-more="failedTriggers"]')).toHaveCount(0);
     await expect(page.locator('[data-inbox-more="deadDispatches"]')).toBeVisible();
     await page.locator('[data-inbox-more="deadDispatches"]').click();
     await expect(page.locator('.incident-card', { hasText: 'dead-page-1' })).toBeVisible();
@@ -672,7 +677,12 @@ async function routeMockRequest(state, method, url, body, response) {
     return;
   }
   if (method === 'GET' && url.pathname === '/api/triggers/failed') {
-    json(response, 200, { failedTriggers: state.failedTriggers });
+    const cursor = url.searchParams.get('cursor');
+    json(response, 200, state.failedTriggerPages
+      ? cursor === 'failed-2'
+        ? { failedTriggers: [{ ...state.failedTriggers[0], idempotencyKey: 'failed-event-2' }], nextCursor: null, hasMore: false }
+        : { failedTriggers: state.failedTriggers, nextCursor: 'failed-2', hasMore: true }
+      : { failedTriggers: state.failedTriggers, nextCursor: null, hasMore: false });
     return;
   }
   const failedTriggerMatch = url.pathname.match(/^\/api\/triggers\/failed\/([^/]+)\/(replay|acknowledge)$/);

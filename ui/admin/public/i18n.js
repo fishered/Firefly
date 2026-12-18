@@ -301,7 +301,6 @@
     '最大重试次数': 'Maximum attempts',
     '派发死信': 'Dead dispatches',
     '补数': 'Backfills',
-    '失败事件接口最多返回 100 条；更早记录需要通过运营审计核查。': 'The failed-event API returns at most 100 items; check the audit view for older records.',
     '已读取范围内没有待处理项': 'No action items in the loaded range',
     '已读取来源中没有待处理项；部分来源状态未知': 'No action items in loaded sources; some sources remain unknown',
     '当前没有派发死信': 'No dead dispatches',
