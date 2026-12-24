@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AdminHttpExecutionDetailTest {
@@ -198,7 +199,7 @@ class AdminHttpExecutionDetailTest {
         ));
         executions.saveTargets(List.of(new ExecutionTargetRecord(
                 "timeline-target", "timeline-1", "instance-a", "gateway-a", null,
-                ExecutionStatus.RUNNING, 1, now.plusSeconds(2), null, "", now, now.plusSeconds(2)
+                ExecutionStatus.RUNNING, 1, now.plusSeconds(2), null, "token=secret", now, now.plusSeconds(2)
         )));
         AdminHttpPlugin plugin = new AdminHttpPlugin(new AdminHttpOptions(
                 "127.0.0.1", port, Duration.ofSeconds(30)
@@ -211,6 +212,12 @@ class AdminHttpExecutionDetailTest {
             assertTrue(response.body().contains("\"type\":\"SCHEDULED\""));
             assertTrue(response.body().contains("\"type\":\"ACKNOWLEDGED\""));
             assertTrue(response.body().contains("\"type\":\"DEADLINE\""));
+            HttpResponse<String> bundle = get(port, "/api/executions/timeline-1/diagnostics");
+            assertEquals(200, bundle.statusCode());
+            assertTrue(bundle.body().contains("\"redaction\":\"allowlist-sha256\""));
+            assertTrue(bundle.body().contains("\"status\":\"RUNNING\""));
+            assertFalse(bundle.body().contains("timeline-1"));
+            assertFalse(bundle.body().contains("token=secret"));
         } finally {
             plugin.close();
         }

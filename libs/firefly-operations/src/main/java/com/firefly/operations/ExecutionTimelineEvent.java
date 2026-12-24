@@ -14,7 +14,9 @@ public record ExecutionTimelineEvent(
         Instant occurredAt,
         ExecutionStatus status,
         String message,
-        Source source
+        Source source,
+        String outcome,
+        String relatedId
 ) {
     public enum Type {
         SCHEDULED,
@@ -22,12 +24,21 @@ public record ExecutionTimelineEvent(
         EXECUTION_STATUS,
         ACKNOWLEDGED,
         TARGET_COMPLETED,
-        DEADLINE
+        DEADLINE,
+        QUOTA_ADMISSION,
+        OUTBOX
     }
 
     public enum Source {
         EXECUTION_SNAPSHOT,
-        TARGET_SNAPSHOT
+        TARGET_SNAPSHOT,
+        PERSISTED_EVENT
+    }
+
+    public ExecutionTimelineEvent(String eventId, String executionId, String targetExecutionId,
+                                  Type type, Instant occurredAt, ExecutionStatus status,
+                                  String message, Source source) {
+        this(eventId, executionId, targetExecutionId, type, occurredAt, status, message, source, "", "");
     }
 
     public ExecutionTimelineEvent {
@@ -38,5 +49,7 @@ public record ExecutionTimelineEvent(
         Objects.requireNonNull(source, "source");
         targetExecutionId = targetExecutionId == null ? "" : targetExecutionId;
         message = message == null ? "" : message;
+        outcome = outcome == null ? "" : outcome;
+        relatedId = relatedId == null ? "" : relatedId;
     }
 }

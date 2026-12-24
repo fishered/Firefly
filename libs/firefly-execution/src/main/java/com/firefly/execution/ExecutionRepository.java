@@ -41,6 +41,10 @@ public interface ExecutionRepository {
 
     List<ExecutionTargetRecord> listTargets(String executionId);
 
+    default List<ExecutionDiagnosticEvent> listDiagnosticEvents(String executionId) {
+        return List.of();
+    }
+
     List<ExecutionRecord> listRecent(int limit);
 
     default com.firefly.query.CursorPage<ExecutionRecord> query(ExecutionQuery query) {

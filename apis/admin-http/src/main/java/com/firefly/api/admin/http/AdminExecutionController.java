@@ -78,12 +78,28 @@ final class AdminExecutionController {
                     StandardCharsets.UTF_8
             );
             var repository = executionRepository();
-            if (repository.findExecution(executionId).isEmpty()) {
+            var events = new ExecutionTimelineService(repository).timeline(executionId);
+            if (repository.findExecution(executionId).isEmpty() && events.isEmpty()) {
                 respond(exchange, 404, "{\"error\":\"execution_not_found\"}");
                 return;
             }
-            respond(exchange, 200,
-                    AdminHttpJson.executionTimeline(new ExecutionTimelineService(repository).timeline(executionId)));
+            respond(exchange, 200, AdminHttpJson.executionTimeline(events));
+            return;
+        }
+        if (path.startsWith("/api/executions/") && path.endsWith("/diagnostics")
+                && "GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            String executionId = URLDecoder.decode(
+                    path.substring("/api/executions/".length(), path.length() - "/diagnostics".length()),
+                    StandardCharsets.UTF_8
+            );
+            var repository = executionRepository();
+            ExecutionRecord execution = repository.findExecution(executionId).orElse(null);
+            if (execution == null) {
+                respond(exchange, 404, "{\"error\":\"execution_not_found\"}");
+                return;
+            }
+            respond(exchange, 200, AdminHttpJson.executionDiagnosticBundle(execution,
+                    repository.listTargets(executionId), repository.listDiagnosticEvents(executionId)));
             return;
         }
         if (path.startsWith("/api/executions/") && path.endsWith("/replay/preview")

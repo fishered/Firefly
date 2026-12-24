@@ -211,6 +211,27 @@ test('guides setup, links incidents to diagnosis, and restores execution filters
   }
 });
 
+test('shows persisted admission and outbox evidence across a reload', async ({ page }) => {
+  const app = await startAdminUiFixture();
+  try {
+    app.api.state.diagnosticEvents = [
+      { type: 'QUOTA_ADMISSION', occurredAt: '2026-07-18T10:00:01Z', source: 'PERSISTED_EVENT',
+        outcome: 'ADMITTED', relatedId: 'tenant-blue', message: 'backlog quota admission' },
+      { type: 'OUTBOX', occurredAt: '2026-07-18T10:00:02Z', source: 'PERSISTED_EVENT',
+        outcome: 'CLAIMED', relatedId: 'exec-failed-sample-job', message: 'attempt 1' }
+    ];
+    await signIn(page, app.baseUrl);
+    await page.locator('[data-view="inbox"]').click();
+    await page.locator('[data-inbox-id="exec-failed-sample-job"]').click();
+    await expect(page.locator('.execution-timeline li').nth(1)).toHaveClass(/^observed$/);
+    await expect(page.locator('.execution-timeline li').nth(2)).toContainText('CLAIMED');
+    await page.reload();
+    await expect(page.locator('.execution-timeline li').nth(1)).toContainText('ADMITTED');
+  } finally {
+    await app.close();
+  }
+});
+
 test('keeps inbox independent of execution filters and reports unavailable sources', async ({ page }) => {
   const app = await startAdminUiFixture();
   try {
@@ -604,7 +625,8 @@ async function routeMockRequest(state, method, url, body, response) {
       event('DISPATCHED', execution.dispatchTime, 'EXECUTION_SNAPSHOT'),
       event('EXECUTION_STATUS', execution.endTime ?? execution.startTime, 'EXECUTION_SNAPSHOT'),
       ...(execution.targets?.length ? [event('ACKNOWLEDGED', execution.startTime, 'TARGET_SNAPSHOT'),
-        event('TARGET_COMPLETED', execution.endTime, 'TARGET_SNAPSHOT', execution.targets[0].errorMessage)] : [])
+        event('TARGET_COMPLETED', execution.endTime, 'TARGET_SNAPSHOT', execution.targets[0].errorMessage)] : []),
+      ...(state.diagnosticEvents ?? [])
     ] : [] });
     return;
   }

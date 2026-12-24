@@ -96,6 +96,10 @@ public final class JdbcFeatureSchema {
             )),
             Map.entry("firefly_tenant_capacity_flush", Set.of(
                     "flush_id", "bucket_start", "created_at"
+            )),
+            Map.entry("firefly_execution_diagnostic_event", Set.of(
+                    "event_order", "event_id", "execution_id", "related_id", "event_type", "outcome",
+                    "occurred_at", "detail"
             ))
     );
 
@@ -138,6 +142,7 @@ public final class JdbcFeatureSchema {
                 if (dialect == JdbcDialect.MYSQL && normalized.startsWith("create index")) continue;
                 statement.execute(sql);
             }
+            for (String sql : JdbcSchemaScript.loadMigration(dialect, 22)) statement.execute(sql);
             JdbcSchema.ensureColumn(connection, "firefly_dispatch_outbox", "tenant_id",
                     "varchar(128) not null default 'default'");
             JdbcSchema.ensureColumn(connection, "firefly_dispatch_outbox", "queue_priority",
