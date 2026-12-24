@@ -59,7 +59,7 @@ Firefly 将任务定义、调度决策和业务执行分离：Scheduler 负责�
 
 ### 1.2.5 可信诊断与运维验收
 
-配额准入与 Outbox 关键状态以持久化事件记录时间和结果，Execution 时间线显示事件证据，缺失历史继续标为未观测。执行详情支持脱敏诊断包；容器、PostgreSQL/MySQL 和真实用户计时的发布门槛见 [v1.2.5 计划](docs/v1.2.5-roadmap.md)。
+配额准入与 Outbox 关键状态以持久化事件记录时间和结果，Execution 时间线显示事件证据，缺失历史继续标为未观测。执行详情支持脱敏诊断包；容器、PostgreSQL/MySQL 和真实用户计时的发布门槛见 [v1.2.5 计划](docs/v1.2.5-roadmap.md)与[发布候选状态](docs/v1.2.5-release.md)。
 
 ### 1.2.4 待处理中心逐页追查
 

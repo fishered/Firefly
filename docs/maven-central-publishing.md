@@ -142,7 +142,7 @@ git push origin v1.2.5
 Central 正式版本不可覆盖或删除。发布后检查：
 
 ```text
-https://central.sonatype.com/artifact/io.github.fishered/firefly-spring-boot-starter/1.0.1
+https://central.sonatype.com/artifact/io.github.fishered/firefly-spring-boot-starter/1.2.5
 ```
 
 在一个空 Maven 项目中仅引入 Starter，并执行：
