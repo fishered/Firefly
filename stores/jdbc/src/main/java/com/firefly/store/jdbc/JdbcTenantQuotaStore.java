@@ -112,6 +112,7 @@ public final class JdbcTenantQuotaStore implements TenantQuotaStore {
                         ? TenantUsage.empty(request.tenantId(), now)
                         : selectUsage(connection, request.tenantId(), true);
                 if (policy == null) {
+                    recordAdmission(connection, request, TenantAdmissionReason.TENANT_NOT_FOUND);
                     connection.commit();
                     return TenantAdmissionDecision.rejected(TenantAdmissionReason.TENANT_NOT_FOUND, current);
                 }
@@ -126,6 +127,7 @@ public final class JdbcTenantQuotaStore implements TenantQuotaStore {
                             renewedUntil.isAfter(previous.expiresAt()) ? renewedUntil : previous.expiresAt());
                     refreshReservation(connection, previous.reservationId(), previous.createdAt(),
                             previous.expiresAt());
+                    recordAdmission(connection, request, TenantAdmissionReason.IDEMPOTENT_REPLAY);
                     connection.commit();
                     return TenantAdmissionDecision.admitted(TenantAdmissionReason.IDEMPOTENT_REPLAY,
                             rollWindow(current, now), previous);
@@ -136,6 +138,7 @@ public final class JdbcTenantQuotaStore implements TenantQuotaStore {
                     if (!sameUsage(current, selectUsage(connection, request.tenantId(), false))) {
                         updateUsage(connection, current);
                     }
+                    recordAdmission(connection, request, rejection);
                     connection.commit();
                     return TenantAdmissionDecision.rejected(rejection, current);
                 }
@@ -151,6 +154,7 @@ public final class JdbcTenantQuotaStore implements TenantQuotaStore {
                         request.triggers(), now, now.plus(leaseDuration));
                 insertReservation(connection, reservation);
                 updateUsage(connection, updated);
+                recordAdmission(connection, request, TenantAdmissionReason.ADMITTED);
                 connection.commit();
                 return TenantAdmissionDecision.admitted(TenantAdmissionReason.ADMITTED, updated, reservation);
             } catch (RuntimeException | SQLException failure) {
@@ -160,6 +164,16 @@ public final class JdbcTenantQuotaStore implements TenantQuotaStore {
             }
         } catch (SQLException failure) {
             throw new JdbcException("failed to reserve tenant quota", failure);
+        }
+    }
+
+    private static void recordAdmission(Connection connection, TenantAdmissionRequest request,
+                                        TenantAdmissionReason reason) throws SQLException {
+        // Backlog reservations use the execution ID directly. Running/trigger reservations are hashed.
+        if (request.backlog() > 0) {
+            JdbcDiagnosticEvents.append(connection, request.reservationId(), request.tenantId(),
+                    "QUOTA_ADMISSION", reason.name(), JdbcTimeSource.database().now(connection),
+                    "backlog quota admission");
         }
     }
 

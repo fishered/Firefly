@@ -182,7 +182,7 @@ Maven 依赖：
         <dependency>
             <groupId>io.github.fishered</groupId>
             <artifactId>firefly-bom</artifactId>
-            <version>1.2.4</version>
+            <version>1.2.5</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -433,6 +433,8 @@ eventType + "\n" + idempotencyKey + "\n" + payload
 `firefly.dispatch.outbox.max-attempts` 是真实投递次数上限，既覆盖 Gateway 无法接受发送，也覆盖已经发送但 Executor 未在 deadline 前 ACK。达到上限后不会再下发；下一次认领只执行 fenced `CLAIMED -> DEAD`。`firefly_dispatch_outbox_delivery_exhausted_total` 会累计这类事件，即使随后人工重放也不会回退。
 
 每次 Outbox 认领都会递增 `attempt` 并记录 `claim_owner`。Gateway/Scheduler 完成发送或安排重试时必须同时匹配这两个值；认领过期后，旧节点的迟到回写会被拒绝，不能覆盖新 owner 或已 ACK 的状态。传输暂时不可用只触发 Outbox 退避重投，不会提前把 execution 固化为业务失败。
+
+v1.2.5 诊断接口：`GET /api/executions/{executionId}/timeline` 返回 Execution/Target 快照及已持久化的配额、Outbox 事件，事件的 `source` 区分证据来源，`outcome` 表示结果。新版本不会推断历史缺失事件；若准入被拒绝而没有生成 Execution 行，仍可按已知 execution ID 查询其准入事件。`GET /api/executions/{executionId}/diagnostics` 返回脱敏诊断包，仅包含允许导出的状态、时间、结果及哈希引用；原始错误和任务参数不在包内。
 
 Prometheus 可用 `firefly_jobs_due_total` 和 `firefly_jobs_overdue_max_seconds` 观察调度积压及最严重逾期，结合 `firefly_schedule_delay_seconds`、`firefly_dispatch_outbox_oldest_age_seconds` 可以区分“Scheduler 未及时生成派发”与“派发链路积压”。
 

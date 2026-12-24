@@ -305,9 +305,64 @@ final class AdminHttpJson {
                     .append("\",\"occurredAt\":\"").append(escape(event.occurredAt().toString()))
                     .append("\",\"status\":\"").append(event.status() == null ? "" : event.status().name())
                     .append("\",\"message\":\"").append(escape(event.message()))
+                      .append("\",\"outcome\":\"").append(escape(event.outcome()))
+                      .append("\",\"relatedId\":\"").append(escape(event.relatedId()))
                     .append("\",\"source\":\"").append(event.source().name()).append("\"}");
         }
         return json.append("]}").toString();
+    }
+
+    static String executionDiagnosticBundle(
+            com.firefly.execution.ExecutionRecord execution,
+            List<com.firefly.execution.ExecutionTargetRecord> targets,
+            List<com.firefly.execution.ExecutionDiagnosticEvent> events
+    ) {
+        String redactionSalt = java.util.UUID.randomUUID().toString();
+        StringBuilder json = new StringBuilder("{\"formatVersion\":1,\"redaction\":\"allowlist-sha256\"");
+        json.append(",\"executionRef\":\"").append(diagnosticRef(execution.executionId(), redactionSalt))
+                .append("\",\"jobRef\":\"").append(diagnosticRef(execution.jobId(), redactionSalt))
+                .append("\",\"status\":\"").append(execution.status().name())
+                .append("\",\"scheduledFireTime\":\"").append(execution.scheduledFireTime())
+                .append("\",\"dispatchTime\":\"").append(execution.dispatchTime())
+                .append("\",\"updatedAt\":\"").append(execution.updatedAt())
+                .append("\",\"runAttempt\":").append(execution.runAttempt())
+                .append(",\"targets\":[");
+        for (int index = 0; index < targets.size(); index++) {
+            if (index > 0) json.append(',');
+            var target = targets.get(index);
+            json.append("{\"targetRef\":\"").append(diagnosticRef(target.targetExecutionId(), redactionSalt))
+                    .append("\",\"status\":\"").append(target.status().name())
+                    .append("\",\"acknowledgedAt\":");
+            appendNullableInstant(json, target.acknowledgedAt());
+            json.append(",\"completedAt\":");
+            appendNullableInstant(json, target.completedAt());
+            json.append('}');
+        }
+        json.append("],\"events\":[");
+        for (int index = 0; index < events.size(); index++) {
+            if (index > 0) json.append(',');
+            var event = events.get(index);
+            json.append("{\"type\":\"").append(escape(event.type()))
+                    .append("\",\"outcome\":\"").append(escape(event.outcome()))
+                    .append("\",\"relatedRef\":\"").append(diagnosticRef(event.relatedId(), redactionSalt))
+                    .append("\",\"occurredAt\":\"").append(event.occurredAt()).append("\"}");
+        }
+        return json.append("]}").toString();
+    }
+
+    private static void appendNullableInstant(StringBuilder json, java.time.Instant value) {
+        if (value == null) json.append("null");
+        else json.append('"').append(value).append('"');
+    }
+
+    private static String diagnosticRef(String value, String salt) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((salt + ":" + value).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest, 0, 12);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
     }
 
     static String deadDispatches(List<DispatchOutboxRecord> records) {

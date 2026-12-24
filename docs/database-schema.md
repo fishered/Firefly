@@ -72,7 +72,7 @@ firefly.jdbc.schema.mode=validate
 firefly.jdbc.schema.mode=initialize-if-empty
 ```
 
-该模式会执行幂等建表、补齐历史版本新增列、按集群配置的分片数为旧任务回填 `shard_id`、为可恢复的旧 Outbox 回填任务快照，并依次安装 v13-v21 feature migration 和查询索引，然后验证表、列、集群不变量和 `firefly_schema_version`。这些 feature migration 保持 schema 兼容版本 `12`；v20 新增租户治理和派发公平状态表，v21 新增容量样本与 flush 去重表，允许 1.2.0 与 1.2.1 滚动共存。生产环境由外部迁移系统管理时可以使用：
+该模式会执行幂等建表、补齐历史版本新增列、按集群配置的分片数为旧任务回填 `shard_id`、为可恢复的旧 Outbox 回填任务快照，并依次安装 v13-v22 feature migration 和查询索引，然后验证表、列、集群不变量和 `firefly_schema_version`。这些 feature migration 保持 schema 兼容版本 `12`；v20 新增租户治理和派发公平状态表，v21 新增容量样本与 flush 去重表，v22 新增 Execution 诊断事件表。外部迁移模式须先执行对应方言的 v22 SQL。生产环境由外部迁移系统管理时可以使用：
 
 ```properties
 firefly.jdbc.schema.mode=validate

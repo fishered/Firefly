@@ -3,6 +3,7 @@ package com.firefly.store.jdbc;
 import com.firefly.domain.ExecutorCompletionPolicy;
 import com.firefly.domain.ExecutorDispatchMode;
 import com.firefly.execution.ExecutionRecord;
+import com.firefly.execution.ExecutionDiagnosticEvent;
 import com.firefly.execution.ExecutionRepository;
 import com.firefly.execution.ExecutionStatus;
 import com.firefly.execution.ExecutionQuery;
@@ -207,6 +208,30 @@ public final class JdbcExecutionRepository implements ExecutionRepository {
     }
 
     @Override
+    public List<ExecutionDiagnosticEvent> listDiagnosticEvents(String executionId) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement("""
+                     select event_id, execution_id, related_id, event_type, outcome, occurred_at, detail
+                     from firefly_execution_diagnostic_event
+                     where execution_id=? order by occurred_at, event_order
+                     """)) {
+            statement.setString(1, executionId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                List<ExecutionDiagnosticEvent> events = new ArrayList<>();
+                while (resultSet.next()) events.add(new ExecutionDiagnosticEvent(
+                        resultSet.getString("event_id"), resultSet.getString("execution_id"),
+                        resultSet.getString("related_id"), resultSet.getString("event_type"),
+                        resultSet.getString("outcome"), resultSet.getTimestamp("occurred_at").toInstant(),
+                        resultSet.getString("detail")
+                ));
+                return List.copyOf(events);
+            }
+        } catch (SQLException failure) {
+            throw new JdbcException("failed to read execution diagnostic events", failure);
+        }
+    }
+
+    @Override
     public List<ExecutionRecord> listRecent(int limit) {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement("""
@@ -347,7 +372,10 @@ public final class JdbcExecutionRepository implements ExecutionRepository {
                             """)) {
                         update.setTimestamp(1, Timestamp.from(databaseNow));
                         update.setString(2, executionId);
-                        update.executeUpdate();
+                        if (update.executeUpdate() > 0) {
+                            JdbcDiagnosticEvents.outbox(connection, executionId, "OUTBOX", "DEAD",
+                                    databaseNow, "execution timeout");
+                        }
                     }
                     expired.add(executionId);
                 }
@@ -367,6 +395,8 @@ public final class JdbcExecutionRepository implements ExecutionRepository {
     @Override
     public int deleteCompletedBefore(Instant cutoff, int limit) {
         try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
             List<String> ids = new ArrayList<>();
             try (PreparedStatement select = connection.prepareStatement("""
                     select execution_id from firefly_execution
@@ -380,6 +410,10 @@ public final class JdbcExecutionRepository implements ExecutionRepository {
             }
             for (String id : ids) {
                 try (PreparedStatement delete = connection.prepareStatement(
+                        "delete from firefly_execution_diagnostic_event where execution_id=?")) {
+                    delete.setString(1, id); delete.executeUpdate();
+                }
+                try (PreparedStatement delete = connection.prepareStatement(
                         "delete from firefly_execution_target where execution_id=?")) {
                     delete.setString(1, id); delete.executeUpdate();
                 }
@@ -392,7 +426,35 @@ public final class JdbcExecutionRepository implements ExecutionRepository {
                     delete.setString(1, id); delete.executeUpdate();
                 }
             }
+            // Rejected admissions can have no execution row. Retain them only for the history window.
+            List<String> orphanEventIds = new ArrayList<>();
+            try (PreparedStatement select = connection.prepareStatement("""
+                    select event_id from firefly_execution_diagnostic_event event
+                    where event.occurred_at < ? and not exists (
+                        select 1 from firefly_execution execution
+                        where execution.execution_id=event.execution_id)
+                    order by event.occurred_at, event.event_id
+                    """)) {
+                select.setTimestamp(1, Timestamp.from(cutoff));
+                select.setMaxRows(limit);
+                try (ResultSet resultSet = select.executeQuery()) {
+                    while (resultSet.next()) orphanEventIds.add(resultSet.getString(1));
+                }
+            }
+            for (String eventId : orphanEventIds) {
+                try (PreparedStatement delete = connection.prepareStatement(
+                        "delete from firefly_execution_diagnostic_event where event_id=?")) {
+                    delete.setString(1, eventId); delete.executeUpdate();
+                }
+            }
+            connection.commit();
             return ids.size();
+            } catch (SQLException | RuntimeException failure) {
+                connection.rollback();
+                throw failure;
+            } finally {
+                connection.setAutoCommit(true);
+            }
         } catch (SQLException e) {
             throw new JdbcException("failed to delete execution history", e);
         }
@@ -456,7 +518,10 @@ public final class JdbcExecutionRepository implements ExecutionRepository {
                     statement.setString(1, message);
                     statement.setTimestamp(2, Timestamp.from(databaseNow));
                     statement.setString(3, executionId);
-                    statement.executeUpdate();
+                    if (statement.executeUpdate() > 0) {
+                        JdbcDiagnosticEvents.outbox(connection, executionId, "OUTBOX", "DEAD",
+                                databaseNow, "execution cancelled");
+                    }
                 }
                 connection.commit();
                 return true;

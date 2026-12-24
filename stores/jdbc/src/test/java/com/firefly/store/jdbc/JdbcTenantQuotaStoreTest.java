@@ -21,6 +21,23 @@ class JdbcTenantQuotaStoreTest {
     private static final Instant NOW = Instant.parse("2026-10-20T00:00:00Z");
 
     @Test
+    void persistsBacklogAdmissionAndRejectionEvidence() {
+        DataSource dataSource = JdbcTestSupport.dataSource();
+        JdbcTenantQuotaStore quotas = new JdbcTenantQuotaStore(dataSource);
+        quotas.save(policy("blue", 0, 0, 0, 1, 0), 0, NOW);
+        assertTrue(quotas.tryReserve(new TenantAdmissionRequest(
+                "quota-admitted", "blue", 0, 0, 0, 1, 0), NOW, Duration.ofMinutes(1)).admitted());
+        assertEquals(TenantAdmissionReason.BACKLOG_QUOTA_EXCEEDED,
+                quotas.tryReserve(new TenantAdmissionRequest(
+                        "quota-rejected", "blue", 0, 0, 0, 1, 0), NOW, Duration.ofMinutes(1)).reason());
+
+        JdbcExecutionRepository afterRestart = new JdbcExecutionRepository(dataSource);
+        assertEquals("ADMITTED", afterRestart.listDiagnosticEvents("quota-admitted").getFirst().outcome());
+        assertEquals("BACKLOG_QUOTA_EXCEEDED",
+                afterRestart.listDiagnosticEvents("quota-rejected").getFirst().outcome());
+    }
+
+    @Test
     @org.junit.jupiter.api.Tag("production-readiness")
     void enforcesQuotaAtomicallyAcrossGatewayInstances() throws Exception {
         DataSource dataSource = JdbcTestSupport.dataSource();

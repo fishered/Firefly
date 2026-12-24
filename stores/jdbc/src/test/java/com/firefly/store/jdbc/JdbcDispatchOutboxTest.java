@@ -27,6 +27,30 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class JdbcDispatchOutboxTest {
     @Test
+    void diagnosticEventsSurviveRepositoryRecreationAndRejectStaleClaimWrites() {
+        DataSource dataSource = JdbcTestSupport.dataSource();
+        Instant now = Instant.parse("2026-08-11T08:00:00Z");
+        JdbcJobRepository jobs = new JdbcJobRepository(dataSource, ignored -> now);
+        String executionId = "diagnostic-execution";
+        assertTrue(jobs.enqueueManual(new ExecutionCommand(
+                executionId, remoteJob("diagnostic-job"), now, now
+        )));
+        var claim = jobs.claimDispatches("gateway-a", now, 1, Duration.ofSeconds(15),
+                Set.of(DispatchType.REMOTE)).getFirst();
+        assertTrue(jobs.markClaimedDispatchSentFor(executionId, "gateway-a", claim.attempt(),
+                Duration.ofSeconds(10)));
+        assertFalse(jobs.retryClaimedDispatchAfter(executionId, "stale-gateway", claim.attempt(),
+                Duration.ZERO, "stale claim", 3));
+        assertTrue(jobs.acknowledgeDispatch(executionId, now));
+
+        var events = new JdbcExecutionRepository(dataSource).listDiagnosticEvents(executionId);
+        assertEquals(Set.of("PENDING", "CLAIMED", "SENT", "DONE"),
+                events.stream().map(com.firefly.execution.ExecutionDiagnosticEvent::outcome)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(4, events.size());
+    }
+
+    @Test
     void persistsTraceContextAcrossOutboxClaim() {
         DataSource dataSource = JdbcTestSupport.dataSource();
         Instant now = Instant.parse("2026-08-11T08:00:00Z");

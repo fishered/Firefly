@@ -13,8 +13,7 @@ import java.util.Objects;
 public final class ExecutionTimelineService {
     private static final Comparator<ExecutionTimelineEvent> ORDER = Comparator
             .comparing(ExecutionTimelineEvent::occurredAt)
-            .thenComparing(event -> event.type().ordinal())
-            .thenComparing(ExecutionTimelineEvent::eventId);
+            .thenComparing(event -> event.type().ordinal());
 
     private final ExecutionRepository executions;
 
@@ -24,7 +23,7 @@ public final class ExecutionTimelineService {
 
     public List<ExecutionTimelineEvent> timeline(String executionId) {
         ExecutionRecord execution = executions.findExecution(executionId).orElse(null);
-        if (execution == null) return List.of();
+        if (execution == null) return persistentEvents(executionId).stream().sorted(ORDER).toList();
 
         List<ExecutionTimelineEvent> events = new ArrayList<>();
         events.add(new ExecutionTimelineEvent(
@@ -78,6 +77,22 @@ public final class ExecutionTimelineService {
                 ));
             }
         }
+        events.addAll(persistentEvents(executionId));
         return events.stream().sorted(ORDER).toList();
+    }
+
+    private List<ExecutionTimelineEvent> persistentEvents(String executionId) {
+        List<ExecutionTimelineEvent> events = new ArrayList<>();
+        for (var event : executions.listDiagnosticEvents(executionId)) {
+            ExecutionTimelineEvent.Type type = event.type().equals("QUOTA_ADMISSION")
+                    ? ExecutionTimelineEvent.Type.QUOTA_ADMISSION
+                    : ExecutionTimelineEvent.Type.OUTBOX;
+            events.add(new ExecutionTimelineEvent(
+                    event.eventId(), executionId, "", type, event.occurredAt(), null,
+                    event.detail(), ExecutionTimelineEvent.Source.PERSISTED_EVENT,
+                    event.outcome(), event.relatedId()
+            ));
+        }
+        return events;
     }
 }

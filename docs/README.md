@@ -16,6 +16,8 @@
 | [v1.2.2-usability.md](v1.2.2-usability.md) | 1.2.2 接入、创建、运行、诊断、调整的交互设计与架构边界 |
 | [v1.2.3-release.md](v1.2.3-release.md) | 1.2.3 待处理中心与角色界面修复、兼容性和验证边界 |
 | [v1.2.4-release.md](v1.2.4-release.md) | 1.2.4 待处理中心逐页追查、兼容性和验证边界 |
+| [v1.2.5-roadmap.md](v1.2.5-roadmap.md) | 1.2.5 可信诊断、容器与数据库验收、真实用户计时和告警查询决策 |
+| [v1.2.5-release.md](v1.2.5-release.md) | 1.2.5 发布候选说明与当前门槛状态 |
 | [inbox-pagination.md](inbox-pagination.md) | 待处理中心独立游标、逐页读取和部分数据边界 |
 
 ## 核心能力

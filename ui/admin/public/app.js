@@ -1994,6 +1994,7 @@ async function openExecutionDetail(executionId) {
           </div>
           <div class="modal-footer">
             <button class="btn" type="button" data-close>关闭</button>
+            <button class="btn" type="button" data-diagnostic-export>下载脱敏诊断包</button>
             ${isReplayableExecution(execution.status) ? `<button class="btn primary" type="button" data-replay-execution="${escapeHtml(execution.executionId)}">重放执行</button>` : ''}
             ${isActiveExecution(execution.status) ? `<button class="btn danger-button" type="button" data-cancel-execution="${escapeHtml(execution.executionId)}">终止执行</button>` : ''}
           </div>
@@ -2002,33 +2003,58 @@ async function openExecutionDetail(executionId) {
     root.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', closeDialog));
     root.querySelector('[data-cancel-execution]')?.addEventListener('click', () => openCancelDialog(execution.executionId));
     root.querySelector('[data-replay-execution]')?.addEventListener('click', () => openReplayDialog(execution.executionId));
+    root.querySelector('[data-diagnostic-export]')?.addEventListener('click', () => exportExecutionDiagnostics(execution.executionId));
   } catch (error) {
     toast(error.message);
   }
 }
 
+async function exportExecutionDiagnostics(executionId) {
+  try {
+    const bundle = await api(`/api/executions/${encodeURIComponent(executionId)}/diagnostics`);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `firefly-diagnostics-${bundle.executionRef}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { toast(error.message); }
+}
+
 function executionTimeline(execution, targets, events) {
   const observed = type => events.find(event => event.type === type);
+  const admissions = events.filter(event => event.type === 'QUOTA_ADMISSION');
+  const outboxEvents = events.filter(event => event.type === 'OUTBOX');
   const dispatched = observed('DISPATCHED');
   const acknowledged = observed('ACKNOWLEDGED');
   const completed = observed('TARGET_COMPLETED');
   const status = observed('EXECUTION_STATUS');
-  const source = event => event?.source === 'TARGET_SNAPSHOT' ? '目标快照' : '执行快照';
+  const source = event => event?.source === 'PERSISTED_EVENT' ? '持久化事件' : event?.source === 'TARGET_SNAPSHOT' ? '目标快照' : '执行快照';
+  const eventStages = (label, values, missing) => values.length
+    ? values.map(event => [label, event.occurredAt, `${event.outcome || '-'} · ${event.message || '-'} · ${source(event)}${event.relatedId ? ` · ${event.relatedId}` : ''}`])
+    : [[label, null, missing]];
   const stages = [
     ['触发', observed('SCHEDULED')?.occurredAt, '调度触发点 · 执行快照'],
-    ['配额准入', null, '当前未记录准入事件；请结合租户治理检查限额'],
-    ['Outbox', null, '当前未记录 Outbox 事件；请查看派发死信'],
+    ...eventStages('配额准入', admissions, '未观测到配额准入事件；请结合租户治理检查限额'),
+    ...eventStages('Outbox', outboxEvents, '未观测到 Outbox 事件；请查看派发死信'),
     ['Gateway', dispatched?.occurredAt, dispatched ? `派发已接受 · ${source(dispatched)}` : '尚无派发记录'],
     ['ACK', acknowledged?.occurredAt, acknowledged ? `执行器已确认 · ${source(acknowledged)}` : '未收到执行器确认'],
     ['执行', completed?.occurredAt ?? status?.occurredAt, completed ? `目标已完成 · ${source(completed)}` : status ? `当前状态 ${status.status ?? '-'} · ${source(status)}` : '等待执行结果'],
     ['重试/重放', Number(execution.runAttempt ?? 0) > 0 ? execution.createdAt : null, Number(execution.runAttempt ?? 0) > 0 ? `第 ${Number(execution.runAttempt) + 1} 次尝试` : '尚未重试']
   ];
-  const failed = isFailureStatus(execution.status) || targets.some(target => isFailureStatus(target.status));
-  const error = targets.find(target => target.errorMessage)?.errorMessage ?? (completed?.message || execution.errorMessage || execution.lastError);
+  const latestOutbox = outboxEvents.at(-1);
+  const latestAdmission = admissions.at(-1);
+  const failedEvent = latestOutbox?.outcome === 'DEAD' ? latestOutbox
+    : latestAdmission && !['ADMITTED', 'IDEMPOTENT_REPLAY'].includes(latestAdmission.outcome) ? latestAdmission : null;
+  const failed = isFailureStatus(execution.status) || targets.some(target => isFailureStatus(target.status)) || Boolean(failedEvent);
+  const error = targets.find(target => target.errorMessage)?.errorMessage ?? failedEvent?.message ?? (completed?.message || execution.errorMessage || execution.lastError);
   const reason = failed ? (error || `执行状态为 ${execution.status}，目标未全部成功`) : '当前未发现失败';
-  const advice = failed ? (acknowledged ? '检查目标错误，修复后预览并重放' : '检查 Gateway、执行器在线状态和派发死信') : '继续观察执行结果';
+  const advice = failed ? (failedEvent?.type === 'QUOTA_ADMISSION' ? '检查租户配额与积压量后重试' : acknowledged ? '检查目标错误，修复后预览并重放' : '检查 Gateway、执行器在线状态和派发死信') : '继续观察执行结果';
+  const impact = failedEvent?.type === 'QUOTA_ADMISSION' ? '本次执行未通过配额准入'
+    : failedEvent?.type === 'OUTBOX' ? '任务尚未可靠送达执行器'
+    : failed ? '本次执行未成功完成' : '暂无失败影响';
   return `<section class="diagnosis-panel"><h3>执行诊断时间线</h3><ol class="execution-timeline">${stages.map(([label, at, note]) => `<li class="${at ? 'observed' : 'unobserved'}"><strong>${label}</strong><time>${at ? escapeHtml(formatDate(at)) : '暂无观测数据'}</time><small>${escapeHtml(note)}</small></li>`).join('')}</ol>
-    <div class="diagnosis-summary"><p><b>原因</b> ${escapeHtml(reason)}</p><p><b>影响</b> ${failed ? '本次执行未成功完成' : '暂无失败影响'}</p><p><b>建议操作</b> ${advice}</p><p><b>关联对象</b> ${escapeHtml(execution.jobId)} · ${escapeHtml(execution.executionId)}</p></div></section>`;
+    <div class="diagnosis-summary"><p><b>原因</b> ${escapeHtml(reason)}</p><p><b>影响</b> ${impact}</p><p><b>建议操作</b> ${advice}</p><p><b>关联对象</b> ${escapeHtml(execution.jobId)} · ${escapeHtml(execution.executionId)}${failedEvent?.relatedId ? ` · ${escapeHtml(failedEvent.relatedId)}` : ''}</p></div></section>`;
 }
 
 function isReplayableExecution(status) {
@@ -2125,6 +2151,10 @@ async function cancelExecution(event, executionId) {
 }
 
 async function requeueOutbox(outboxId) {
+  const record = state.deadDispatches.find(item => item.outboxId === outboxId);
+  if (!record) { toast('死信记录已变化，请刷新后重试'); return; }
+  const preview = `重新入队预览\n\n任务：${record.jobId || '-'}\n执行：${record.executionId || '-'}\n当前状态：${record.status || 'DEAD'}\n已尝试：${record.attempt ?? '-'} 次\n影响：将再次尝试派发此执行。`;
+  if (!window.confirm(preview)) return;
   try {
     await api(`/api/outbox/${encodeURIComponent(outboxId)}/requeue`, { method: 'POST' });
     await refreshView(false);
@@ -2133,6 +2163,9 @@ async function requeueOutbox(outboxId) {
 }
 
 async function isolateExecutor(executorName) {
+  const definition = state.executorDefinitions.find(item => item.name === executorName);
+  if (!definition) { toast('执行器定义已变化，请刷新后重试'); return; }
+  if (!window.confirm(`隔离预览\n\n执行器：${executorName}\n影响：禁用定义并断开当前在线实例，新任务将无法派发。`)) return;
   try {
     await api(`/api/executor-definitions/${encodeURIComponent(executorName)}/isolate`, { method: 'POST' });
     await refreshView(false);
@@ -2166,6 +2199,9 @@ async function operateFailedTrigger(idempotencyKey, action) {
 }
 
 async function updateNode(nodeId, operation) {
+  const node = state.nodes.find(item => item.nodeId === nodeId);
+  if (!node) { toast('节点状态已变化，请刷新后重试'); return; }
+  if (!window.confirm(`节点操作预览\n\n节点：${nodeId}\n当前状态：${node.status || '-'}\n操作：${operation === 'drain' ? '排空' : '下线'}\n影响：停止领取新工作，并等待或移交当前工作。`)) return;
   try {
     await api(`/api/nodes/${encodeURIComponent(nodeId)}/${operation}`, { method: 'POST' });
     await refreshView(false);

@@ -62,6 +62,16 @@ jobs:
       - run: bash -n scripts/production/verify-postgresql-backup-restore.sh
       - run: ./gradlew --no-parallel verifyProductionReadiness
 
+  container-startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+      - run: bash -n scripts/production/verify-v125-container-startup.sh
+      - run: bash scripts/production/verify-v125-container-startup.sh
+
   spring-boot-compatibility:
     runs-on: ubuntu-latest
     timeout-minutes: 30

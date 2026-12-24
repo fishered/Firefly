@@ -469,6 +469,13 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                     execution.executeBatch();
                     outbox.executeBatch();
                 }
+                for (int index = 0; index < advances.size(); index++) {
+                    if (!results.get(index) || activeForbidJobs.contains(advances.get(index).jobId())) continue;
+                    for (ExecutionCommand command : advances.get(index).commands()) {
+                        JdbcDiagnosticEvents.outbox(connection, command.executionId(), "OUTBOX", "PENDING",
+                                databaseNow, "dispatch enqueued");
+                    }
+                }
                 connection.commit();
                 return List.copyOf(results);
             } catch (SQLException | RuntimeException e) {
@@ -630,6 +637,8 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                         if (update.executeUpdate() == 0) continue;
                     }
                     JobDefinition definition = decodeJobSnapshot(candidate.snapshot());
+                    JdbcDiagnosticEvents.outbox(connection, candidate.id(), "OUTBOX", "CLAIMED",
+                            databaseNow, "attempt " + (candidate.attempt() + 1));
                     claimed.add(new DispatchOutboxRecord(
                             candidate.id(),
                             new ExecutionCommand(candidate.id(), candidate.rootId(), candidate.runAttempt(),
@@ -774,6 +783,8 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                         if (update.executeUpdate() == 0) continue;
                     }
                     JobDefinition definition = decodeJobSnapshot(candidate.snapshot());
+                    JdbcDiagnosticEvents.outbox(connection, candidate.id(), "OUTBOX", "CLAIMED",
+                            databaseNow, "attempt " + (candidate.attempt() + 1));
                     claimed.add(new DispatchOutboxRecord(
                             candidate.id(),
                             new ExecutionCommand(candidate.id(), candidate.rootId(), candidate.runAttempt(),
@@ -861,6 +872,7 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             Instant ackDeadline,
             Instant updatedAt
     ) throws SQLException {
+        connection.setAutoCommit(false);
         try (PreparedStatement statement = connection.prepareStatement("""
                      update firefly_dispatch_outbox set status='SENT', ack_deadline=?, claim_until=null,
                          last_error='', updated_at=? where outbox_id=? and status='CLAIMED'
@@ -868,7 +880,11 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             statement.setTimestamp(1, Timestamp.from(ackDeadline));
             statement.setTimestamp(2, Timestamp.from(updatedAt));
             statement.setString(3, outboxId);
-            return statement.executeUpdate() > 0;
+            boolean updated = statement.executeUpdate() > 0;
+            if (updated) JdbcDiagnosticEvents.outbox(connection, outboxId, "OUTBOX", "SENT",
+                    updatedAt, "dispatch sent; awaiting acknowledgment");
+            connection.commit();
+            return updated;
         }
     }
 
@@ -890,6 +906,7 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             Duration ackTimeout
     ) {
         try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
             Instant databaseNow = timeSource.now(connection);
             try (PreparedStatement statement = connection.prepareStatement("""
                     update firefly_dispatch_outbox
@@ -902,7 +919,11 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                 statement.setString(3, outboxId);
                 statement.setString(4, claimant);
                 statement.setInt(5, claimAttempt);
-                return statement.executeUpdate() > 0;
+                boolean updated = statement.executeUpdate() > 0;
+                if (updated) JdbcDiagnosticEvents.outbox(connection, outboxId, "OUTBOX", "SENT",
+                        databaseNow, "dispatch sent; awaiting acknowledgment");
+                connection.commit();
+                return updated;
             }
         } catch (SQLException e) {
             throw new JdbcException("failed to mark claimed dispatch outbox sent", e);
@@ -917,9 +938,15 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                          ack_deadline=null, updated_at=?
                      where execution_id=? and status in ('SENT','CLAIMED')
                      """)) {
-            statement.setTimestamp(1, Timestamp.from(timeSource.now(connection)));
+            connection.setAutoCommit(false);
+            Instant databaseNow = timeSource.now(connection);
+            statement.setTimestamp(1, Timestamp.from(databaseNow));
             statement.setString(2, executionId);
-            return statement.executeUpdate() > 0;
+            boolean updated = statement.executeUpdate() > 0;
+            if (updated) JdbcDiagnosticEvents.outbox(connection, executionId, "OUTBOX", "DONE",
+                    databaseNow, "dispatch acknowledged");
+            connection.commit();
+            return updated;
         } catch (SQLException e) {
             throw new JdbcException("failed to acknowledge dispatch outbox", e);
         }
@@ -942,6 +969,7 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             String error,
             int maxAttempts
     ) throws SQLException {
+        connection.setAutoCommit(false);
         try (PreparedStatement statement = connection.prepareStatement("""
                      update firefly_dispatch_outbox
                      set status=case when attempt >= ? then 'DEAD' else 'RETRY' end,
@@ -952,7 +980,28 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             statement.setInt(1, maxAttempts); statement.setTimestamp(2, Timestamp.from(availableAt));
             statement.setString(3, error == null ? "" : error);
             statement.setTimestamp(4, Timestamp.from(updatedAt));
-            statement.setString(5, outboxId); return statement.executeUpdate() > 0;
+            statement.setString(5, outboxId);
+            boolean updated = statement.executeUpdate() > 0;
+            if (updated) recordOutboxStatus(connection, outboxId, updatedAt, error);
+            connection.commit();
+            return updated;
+        }
+    }
+
+    private static void recordOutboxStatus(Connection connection, String outboxId,
+                                           Instant occurredAt, String error) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "select status from firefly_dispatch_outbox where outbox_id=?")) {
+            statement.setString(1, outboxId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    String status = resultSet.getString(1);
+                    String detail = error == null ? "" : error;
+                    if (detail.length() > 4000) detail = detail.substring(0, 4000);
+                    JdbcDiagnosticEvents.outbox(connection, outboxId, "OUTBOX", status,
+                            occurredAt, detail);
+                }
+            }
         }
     }
 
@@ -976,6 +1025,7 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             int maxAttempts
     ) {
         try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
             Instant databaseNow = timeSource.now(connection);
             try (PreparedStatement statement = connection.prepareStatement("""
                     update firefly_dispatch_outbox
@@ -991,7 +1041,10 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                 statement.setString(5, outboxId);
                 statement.setString(6, claimant);
                 statement.setInt(7, claimAttempt);
-                return statement.executeUpdate() > 0;
+                boolean updated = statement.executeUpdate() > 0;
+                if (updated) recordOutboxStatus(connection, outboxId, databaseNow, error);
+                connection.commit();
+                return updated;
             }
         } catch (SQLException e) {
             throw new JdbcException("failed to retry claimed dispatch outbox", e);
@@ -1007,6 +1060,7 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
             String reason
     ) {
         try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
             Instant databaseNow = timeSource.now(connection);
             try (PreparedStatement statement = connection.prepareStatement("""
                     update firefly_dispatch_outbox
@@ -1021,7 +1075,11 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                 statement.setString(4, outboxId);
                 statement.setString(5, claimant);
                 statement.setInt(6, claimAttempt);
-                return statement.executeUpdate() > 0;
+                boolean updated = statement.executeUpdate() > 0;
+                if (updated) JdbcDiagnosticEvents.outbox(connection, outboxId, "OUTBOX", "RETRY",
+                        databaseNow, "route unavailable");
+                connection.commit();
+                return updated;
             }
         } catch (SQLException e) {
             throw new JdbcException("failed to defer claimed dispatch outbox", e);
@@ -1043,11 +1101,17 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                      set status='DONE', claim_owner=null, claim_until=null, ack_deadline=null, updated_at=?
                      where outbox_id=? and status='SENT' and claim_owner=? and attempt=?
                      """)) {
-            statement.setTimestamp(1, Timestamp.from(timeSource.now(connection)));
+            connection.setAutoCommit(false);
+            Instant databaseNow = timeSource.now(connection);
+            statement.setTimestamp(1, Timestamp.from(databaseNow));
             statement.setString(2, outboxId);
             statement.setString(3, claimant);
             statement.setInt(4, claimAttempt);
-            return statement.executeUpdate() > 0;
+            boolean updated = statement.executeUpdate() > 0;
+            if (updated) JdbcDiagnosticEvents.outbox(connection, outboxId, "OUTBOX", "DONE",
+                    databaseNow, "dispatch completed");
+            connection.commit();
+            return updated;
         } catch (SQLException e) {
             throw new JdbcException("failed to complete claimed dispatch outbox", e);
         }
@@ -1212,6 +1276,7 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
     }
 
     private void insertOutbox(Connection connection, ExecutionCommand command, Instant availableAt) throws SQLException {
+        Instant databaseNow = timeSource.now(connection);
         try (PreparedStatement statement = connection.prepareStatement("""
                 insert into firefly_dispatch_outbox
                 (outbox_id, execution_id, root_execution_id, run_attempt, job_id,
@@ -1220,9 +1285,11 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                  tenant_id, queue_priority, last_error, created_at, updated_at)
                 values (?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
                 """)) {
-            bindOutbox(statement, command, availableAt, timeSource.now(connection));
+            bindOutbox(statement, command, availableAt, databaseNow);
             statement.executeUpdate();
         }
+        JdbcDiagnosticEvents.outbox(connection, command.executionId(), "OUTBOX", "PENDING",
+                databaseNow, "dispatch enqueued");
     }
 
     private void bindOutbox(
@@ -1613,10 +1680,15 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                          ack_deadline=null, last_error='', updated_at=?
                      where outbox_id=? and status='DEAD'
                      """)) {
+            connection.setAutoCommit(false);
             statement.setTimestamp(1, Timestamp.from(now));
             statement.setTimestamp(2, Timestamp.from(now));
             statement.setString(3, outboxId);
-            return statement.executeUpdate() > 0;
+            boolean updated = statement.executeUpdate() > 0;
+            if (updated) JdbcDiagnosticEvents.outbox(connection, outboxId, "OUTBOX", "RETRY",
+                    now, "operator requeued dead dispatch");
+            connection.commit();
+            return updated;
         } catch (SQLException e) {
             throw new JdbcException("failed to requeue dead dispatch outbox record", e);
         }
@@ -1632,11 +1704,16 @@ public final class JdbcJobRepository implements JobRepository, com.firefly.store
                          last_error=?, updated_at=?
                      where execution_id=? and status not in ('DONE','DEAD')
                      """)) {
+            connection.setAutoCommit(false);
             Instant databaseNow = timeSource.now(connection);
             statement.setString(1, reason == null || reason.isBlank() ? "cancelled" : reason);
             statement.setTimestamp(2, Timestamp.from(databaseNow));
             statement.setString(3, executionId);
-            return statement.executeUpdate() > 0;
+            boolean updated = statement.executeUpdate() > 0;
+            if (updated) JdbcDiagnosticEvents.outbox(connection, executionId, "OUTBOX", "DEAD",
+                    databaseNow, "dispatch cancelled");
+            connection.commit();
+            return updated;
         } catch (SQLException e) {
             throw new JdbcException("failed to cancel dispatch outbox", e);
         }
