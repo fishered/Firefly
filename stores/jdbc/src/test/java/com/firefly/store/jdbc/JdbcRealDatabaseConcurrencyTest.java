@@ -191,6 +191,78 @@ class JdbcRealDatabaseConcurrencyTest {
         assertPersistentFairness(isolatedDataSource(mysql, "mysql"), "mysql");
     }
 
+    @Test
+    void postgresPersistsDiagnosticEvidenceAcrossRepositoryRecreation() throws Exception {
+        assertDiagnosticEvidenceSurvivesRestart(isolatedDataSource(postgres, "postgresql"), "postgresql");
+    }
+
+    @Test
+    void mysqlPersistsDiagnosticEvidenceAcrossRepositoryRecreation() throws Exception {
+        assertDiagnosticEvidenceSurvivesRestart(isolatedDataSource(mysql, "mysql"), "mysql");
+    }
+
+    private void assertDiagnosticEvidenceSurvivesRestart(DataSource dataSource, String dialect) throws Exception {
+        JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of(dialect));
+        Instant now = Instant.now().minusSeconds(1);
+        String suffix = UUID.randomUUID().toString();
+        String admittedId = "diagnostic-admitted-" + suffix;
+        String rejectedId = "diagnostic-rejected-" + suffix;
+        JdbcTenantQuotaStore quotas = new JdbcTenantQuotaStore(dataSource);
+        quotas.save(new TenantDefinition("blue", true, 1, 1, 0, 0, 0, 1, 0, now), 0, now);
+        assertTrue(quotas.tryReserve(new TenantAdmissionRequest(
+                admittedId, "blue", 0, 0, 0, 1, 0), now, Duration.ofMinutes(1)).admitted());
+        assertEquals("BACKLOG_QUOTA_EXCEEDED", quotas.tryReserve(new TenantAdmissionRequest(
+                rejectedId, "blue", 0, 0, 0, 1, 0), now, Duration.ofMinutes(1)).reason().name());
+
+        JobDefinition job = JobDefinition.builder()
+                .id("diagnostic-job-" + suffix).name("diagnostic job")
+                .handlerName("remote:orders:run")
+                .schedule(new CronSchedule("0 * * * * *"))
+                .build();
+        JdbcJobRepository jobs = new JdbcJobRepository(dataSource);
+        assertTrue(jobs.enqueueManual(new ExecutionCommand(admittedId, job, now, now)));
+        DispatchOutboxRecord claimed = jobs.claimDispatches(
+                "diagnostic-worker", Instant.now(), 1, Duration.ofSeconds(15),
+                Set.of(DispatchType.REMOTE)).getFirst();
+        assertTrue(jobs.markClaimedDispatchSentFor(admittedId, "diagnostic-worker", claimed.attempt(),
+                Duration.ofSeconds(10)));
+        assertTrue(jobs.acknowledgeDispatch(admittedId, Instant.now()));
+
+        var beforeRestart = new JdbcExecutionRepository(dataSource).listDiagnosticEvents(admittedId);
+        assertEquals(Set.of("ADMITTED", "PENDING", "CLAIMED", "SENT", "DONE"),
+                beforeRestart.stream().map(com.firefly.execution.ExecutionDiagnosticEvent::outcome)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(5, beforeRestart.size());
+
+        // Reinitialize as a new server process would, then read through fresh repository instances.
+        JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of(dialect));
+        JdbcExecutionRepository afterRestart = new JdbcExecutionRepository(dataSource);
+        assertEquals(beforeRestart, afterRestart.listDiagnosticEvents(admittedId));
+        assertEquals("BACKLOG_QUOTA_EXCEEDED",
+                afterRestart.listDiagnosticEvents(rejectedId).getFirst().outcome());
+        try (Connection connection = dataSource.getConnection();
+             var statement = connection.prepareStatement("""
+                     select event_id, outcome, occurred_at from firefly_execution_diagnostic_event
+                     where execution_id=?
+                     """)) {
+            statement.setString(1, admittedId);
+            try (var rows = statement.executeQuery()) {
+                int count = 0;
+                while (rows.next()) {
+                    String eventId = rows.getString("event_id");
+                    String outcome = rows.getString("outcome");
+                    Instant occurredAt = rows.getTimestamp("occurred_at").toInstant();
+                    assertTrue(beforeRestart.stream().anyMatch(event ->
+                            event.eventId().equals(eventId)
+                                    && event.outcome().equals(outcome)
+                                    && event.occurredAt().equals(occurredAt)));
+                    count++;
+                }
+                assertEquals(beforeRestart.size(), count);
+            }
+        }
+    }
+
     private void assertTenantQuotaAtomic(DataSource dataSource, String dialect) throws Exception {
         JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of(dialect));
         Instant now = Instant.now();
