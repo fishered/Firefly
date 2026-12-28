@@ -52,6 +52,7 @@ public final class NettyExecutorBasicExample {
                     latch.countDown();
                 })) {
             startClient(client, host, port);
+            waitForRegistration(client, host, port);
             System.out.println("remote executor registered: executor=" + executorName
                     + ", handler=" + handlerName
                     + ", gateway=" + host + ":" + port);
@@ -75,6 +76,22 @@ public final class NettyExecutorBasicExample {
             throw new IllegalStateException("failed to connect Firefly Netty executor gateway at " + host + ":" + port
                     + ". Start server first with: .\\gradlew.bat :server:launcher:run --args=\"--firefly.config=config/firefly-server.properties\"", e);
         }
+    }
+
+    private static void waitForRegistration(NettyExecutorClient client, String host, int port)
+            throws InterruptedException {
+        for (int attempt = 0; attempt < 100; attempt++) {
+            if (client.connectedGatewayCount() > 0) {
+                return;
+            }
+            if (!client.registrationFailures().isEmpty()) {
+                throw new IllegalStateException("Firefly executor registration rejected by " + host + ":" + port
+                        + ": " + client.registrationFailures());
+            }
+            Thread.sleep(100);
+        }
+        throw new IllegalStateException("Firefly executor did not register with " + host + ":" + port
+                + " within 10s");
     }
 
     private static void createRemoteJob(
