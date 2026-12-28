@@ -68,6 +68,7 @@ for dialect in postgresql mysql; do
   wait_for_database "$dialect"
 
   docker run -d --name "$server" --network "$network" --network-alias firefly-server \
+    -p 127.0.0.1:9700:9700 \
     -p 127.0.0.1:9710:9710 \
     -e FIREFLY_CONFIG_PROFILE=pg -e FIREFLY_STORE_TYPE=jdbc \
     -e "FIREFLY_JDBC_URL=$jdbc_url" -e FIREFLY_JDBC_USERNAME=firefly \
@@ -83,6 +84,16 @@ for dialect in postgresql mysql; do
 
   wait_for_http http://127.0.0.1:9710/api/health
   wait_for_http http://127.0.0.1:9720/ui/health
+  integration_key="$(curl --fail --silent --show-error -X POST \
+    http://127.0.0.1:9710/api/integration-key \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["integrationKey"])')"
+  FIREFLY_INTEGRATION_KEY="$integration_key" ./gradlew --no-daemon --quiet \
+    :examples:netty-executor-basic:run \
+    --args="--port=9700 --adminPort=9710 --jobId=smoke-${dialect}-$$"
+  unset integration_key
+  curl --fail --silent --show-error -X PATCH \
+    -H 'Content-Type: application/json' -d '{"enabled":false}' \
+    "http://127.0.0.1:9710/api/jobs/smoke-${dialect}-$$" >/dev/null
   if [[ "$dialect" == postgresql ]]; then
     docker exec "$database" psql -U firefly -d firefly -Atqc \
       "select count(*) from information_schema.tables where table_name='firefly_execution_diagnostic_event'" \

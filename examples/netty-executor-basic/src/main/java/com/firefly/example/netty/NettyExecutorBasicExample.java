@@ -62,7 +62,8 @@ public final class NettyExecutorBasicExample {
             }
             System.out.println("waiting for scheduler to dispatch job=" + jobId + " ...");
             if (!latch.await(120, TimeUnit.SECONDS)) {
-                System.out.println("no execution received in 120s. Check server logs, cron, executor name, and handler name.");
+                throw new IllegalStateException("no execution received in 120s. Check server logs, cron, "
+                        + "executor name, and handler name.");
             }
         }
     }

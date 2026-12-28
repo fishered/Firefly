@@ -69,6 +69,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: gradle/actions/setup-gradle@v6
+      - run: chmod +x gradlew
       - run: bash -n scripts/production/verify-v125-container-startup.sh
       - run: bash scripts/production/verify-v125-container-startup.sh
 
