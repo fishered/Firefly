@@ -38,6 +38,7 @@ public final class NettyExecutorBasicExample {
                 .schedulerPort(port)
                 .executorName(executorName)
                 .serviceName("netty-executor-basic")
+                .authToken(System.getenv().getOrDefault("FIREFLY_INTEGRATION_KEY", ""))
                 .heartbeatInterval(Duration.ofSeconds(5))
                 .build()
                 .registerHandler(handlerName, context -> {

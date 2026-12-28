@@ -201,6 +201,21 @@ class JdbcRealDatabaseConcurrencyTest {
         assertDiagnosticEvidenceSurvivesRestart(isolatedDataSource(mysql, "mysql"), "mysql");
     }
 
+    @Test
+    void mysqlInitializesDefaultTenantAndAcceptsLongBacklogLease() throws Exception {
+        DataSource dataSource = isolatedDataSource(mysql, "mysql");
+        JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of("mysql"));
+        JdbcTenantQuotaStore quotas = new JdbcTenantQuotaStore(dataSource);
+        assertTrue(quotas.find("default").isPresent());
+        Instant now = Instant.now();
+        assertTrue(quotas.tryReserve(new TenantAdmissionRequest(
+                "mysql-default-backlog", "default", 0, 0, 0, 1, 0),
+                now, Duration.ofDays(36_500)).admitted());
+        JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of("mysql"));
+        assertEquals("ADMITTED", new JdbcExecutionRepository(dataSource)
+                .listDiagnosticEvents("mysql-default-backlog").getFirst().outcome());
+    }
+
     private void assertDiagnosticEvidenceSurvivesRestart(DataSource dataSource, String dialect) throws Exception {
         JdbcSchema.initialize(dataSource, JdbcSchemaOptions.of(dialect));
         Instant now = Instant.now().minusSeconds(1);
