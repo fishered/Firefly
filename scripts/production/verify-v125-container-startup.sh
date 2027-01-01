@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Builds the release images and checks Server/Admin startup and restart with each JDBC dialect.
 # Runs on a disposable Docker host; all names are unique to this invocation.
-version="${FIREFLY_VERSION:-1.2.5}"
-prefix="firefly-v125-smoke-$$"
+version="${FIREFLY_VERSION:-1.2.6}"
+prefix="firefly-v126-smoke-$$"
 network="${prefix}-network"
 server="${prefix}-server"
 admin="${prefix}-admin"
