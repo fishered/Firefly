@@ -143,6 +143,13 @@ public final class JdbcFeatureSchema {
                 statement.execute(sql);
             }
             for (String sql : JdbcSchemaScript.loadMigration(dialect, 22)) statement.execute(sql);
+            if (dialect == JdbcDialect.MYSQL) {
+                for (String sql : JdbcSchemaScript.loadMigration(dialect, 23)) {
+                    if (sql.stripLeading().toLowerCase(java.util.Locale.ROOT).startsWith("alter table")
+                            && mysqlReservationExpiryIsDatetime(connection)) continue;
+                    statement.execute(sql);
+                }
+            }
             JdbcSchema.ensureColumn(connection, "firefly_dispatch_outbox", "tenant_id",
                     "varchar(128) not null default 'default'");
             JdbcSchema.ensureColumn(connection, "firefly_dispatch_outbox", "queue_priority",
@@ -204,15 +211,25 @@ public final class JdbcFeatureSchema {
         }
     }
 
+    private static boolean mysqlReservationExpiryIsDatetime(Connection connection) throws SQLException {
+        try (var columns = connection.getMetaData().getColumns(connection.getCatalog(), null,
+                "firefly_tenant_reservation", "expires_at")) {
+            return columns.next() && "DATETIME".equalsIgnoreCase(columns.getString("TYPE_NAME"));
+        }
+    }
+
     /** Validates additive feature migrations when startup is configured for externally managed schema changes. */
     public static void validate(DataSource dataSource, JdbcSchemaOptions options) {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(options, "options");
         try (Connection connection = dataSource.getConnection()) {
-            JdbcDialect.resolve(connection, options);
+            JdbcDialect dialect = JdbcDialect.resolve(connection, options);
             var metadata = connection.getMetaData();
             for (Map.Entry<String, Set<String>> table : REQUIRED_COLUMNS.entrySet()) {
                 JdbcSchema.validateTable(metadata, table.getKey(), table.getValue());
+            }
+            if (dialect == JdbcDialect.MYSQL && !mysqlReservationExpiryIsDatetime(connection)) {
+                throw new SQLException("MySQL tenant reservation expiry requires v23 migration (datetime(6))");
             }
         } catch (SQLException e) {
             throw new JdbcException("failed to validate feature schema", e);

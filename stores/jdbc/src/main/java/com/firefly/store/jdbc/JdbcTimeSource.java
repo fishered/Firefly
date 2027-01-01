@@ -13,7 +13,7 @@ interface JdbcTimeSource {
     static JdbcTimeSource database() {
         return connection -> {
             try (Statement statement = connection.createStatement();
-                 ResultSet resultSet = statement.executeQuery("select current_timestamp")) {
+                 ResultSet resultSet = statement.executeQuery("select current_timestamp(6)")) {
                 if (!resultSet.next()) {
                     throw new SQLException("database did not return current_timestamp");
                 }
